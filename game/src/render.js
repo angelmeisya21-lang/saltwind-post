@@ -66,6 +66,19 @@ function text(ctx, value, x, y, size, colour, align = 'left', weight = 'bold') {
   ctx.fillText(value, x, y);
 }
 
+/** Soft drop shadow + panel, so HUD cards lift off the world. */
+function panel(ctx, x, y, w, h, r, colour) {
+  roundedPanel(ctx, x + 3, y + 5, w, h, r, 'rgba(10,32,52,0.28)');
+  roundedPanel(ctx, x, y, w, h, r, colour);
+}
+
+/** Map label on a paper pill: stays readable over grass, sea and night. */
+function label(ctx, value, x, y, size, colour = INK) {
+  const w = value.length * size * 0.56 + 18;
+  roundedPanel(ctx, x - w / 2, y - size - 5, w, size + 13, (size + 13) / 2, 'rgba(255,246,224,0.82)');
+  text(ctx, value, x, y, size, colour, 'center');
+}
+
 /** Wrap a sentence into lines of at most `maxChars` for HUD cards. */
 export function wrapText(value, maxChars) {
   const words = value.split(' ');
@@ -86,24 +99,40 @@ export function wrapText(value, maxChars) {
 function drawSea(ctx, state, cam) {
   const grad = ctx.createLinearGradient(0, 0, 0, VIEW_HEIGHT);
   const day = daylight(state);
-  grad.addColorStop(0, day > 0.4 ? '#2e8fb8' : '#1d4e6e');
-  grad.addColorStop(1, day > 0.4 ? '#1f6f9e' : '#143c5a');
+  grad.addColorStop(0, day > 0.4 ? '#35a3c4' : '#24597e');
+  grad.addColorStop(1, day > 0.4 ? '#1c6a9c' : '#173f61');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
-  // Drifting wave sparkles on a seeded grid, offset by time.
-  const rand = seededRandom(777);
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 240; i++) {
-    const gx = rand() * WORLD_WIDTH, gy = rand() * WORLD_HEIGHT;
+  // Broad depth patches so the water is not one flat sheet.
+  const depth = seededRandom(31337);
+  for (let i = 0; i < 90; i++) {
+    const gx = depth() * WORLD_WIDTH, gy = depth() * WORLD_HEIGHT;
     const x = gx - cam.x + VIEW_WIDTH / 2, y = gy - cam.y + VIEW_HEIGHT / 2;
-    if (x < -60 || y < -20 || x > VIEW_WIDTH + 60 || y > VIEW_HEIGHT + 20) continue;
-    const sway = Math.sin(state.time * 1.4 + gx * 0.02 + gy * 0.013) * 7;
-    ctx.beginPath();
-    ctx.moveTo(x + sway, y);
-    ctx.quadraticCurveTo(x + 14 + sway, y - 5, x + 28 + sway, y);
-    ctx.stroke();
+    const rx = 90 + depth() * 190, ry = rx * (0.32 + depth() * 0.2);
+    if (x < -rx || y < -ry || x > VIEW_WIDTH + rx || y > VIEW_HEIGHT + ry) continue;
+    ctx.globalAlpha = 0.10;
+    ellipse(ctx, x, y, rx, ry, depth() > 0.5 ? '#0f4d78' : '#7fd4e8');
+    ctx.globalAlpha = 1;
   }
+  // Drifting wave sparkles on a seeded grid, offset by time: two layers,
+  // pale crests over darker troughs, for a woven-water feel.
+  const rand = seededRandom(777);
+  for (let layer = 0; layer < 2; layer++) {
+    ctx.strokeStyle = layer ? 'rgba(255,255,255,0.42)' : 'rgba(13,74,110,0.35)';
+    ctx.lineWidth = layer ? 2.4 : 3.2;
+    const layerRand = seededRandom(777 + layer * 131);
+    for (let i = 0; i < 240; i++) {
+      const gx = layerRand() * WORLD_WIDTH, gy = layerRand() * WORLD_HEIGHT;
+      const x = gx - cam.x + VIEW_WIDTH / 2, y = gy - cam.y + VIEW_HEIGHT / 2 + layer * 6;
+      if (x < -60 || y < -20 || x > VIEW_WIDTH + 60 || y > VIEW_HEIGHT + 20) continue;
+      const sway = Math.sin(state.time * 1.4 + gx * 0.02 + gy * 0.013) * 7;
+      ctx.beginPath();
+      ctx.moveTo(x + sway, y);
+      ctx.quadraticCurveTo(x + 14 + sway, y - 5, x + 28 + sway, y);
+      ctx.stroke();
+    }
+  }
+  void rand;
 }
 
 function islandPath(ctx, island, k, cam) {
@@ -120,28 +149,63 @@ function drawIsland(ctx, state, island, cam) {
   const cx = island.x - cam.x + VIEW_WIDTH / 2, cy = island.y - cam.y + VIEW_HEIGHT / 2;
   if (cx < -island.radius * 1.5 || cy < -island.radius * 1.5
     || cx > VIEW_WIDTH + island.radius * 1.5 || cy > VIEW_HEIGHT + island.radius * 1.5) return;
-  islandPath(ctx, island, 1.13, cam);
-  ctx.fillStyle = 'rgba(120,220,225,0.45)';
+  // Layered shallows: deep rim, lagoon shelf, foam edge, then sand.
+  islandPath(ctx, island, 1.24, cam);
+  ctx.fillStyle = 'rgba(64,170,200,0.35)';
   ctx.fill();
+  islandPath(ctx, island, 1.13, cam);
+  ctx.fillStyle = 'rgba(140,228,228,0.5)';
+  ctx.fill();
+  islandPath(ctx, island, 1.055, cam);
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
   islandPath(ctx, island, 1.04, cam);
   ctx.fillStyle = island.sand;
   ctx.fill();
   islandPath(ctx, island, 0.94, cam);
   ctx.fillStyle = island.grass;
   ctx.fill();
+  // Sunlit meadow shoulder + shaded heart: cheap hill volume.
+  islandPath(ctx, island, 0.80, cam);
+  ctx.fillStyle = '#ffffff';
+  ctx.globalAlpha = 0.10;
+  ctx.fill();
+  ctx.globalAlpha = 1;
   islandPath(ctx, island, 0.62, cam);
   ctx.fillStyle = island.dark;
   ctx.globalAlpha = 0.35;
   ctx.fill();
   ctx.globalAlpha = 1;
-  // Path from the dock to the landmark.
+  // Grass texture: seeded speckles and flower flecks inside the shore.
+  const tex = seededRandom(island.x * 3 + island.y);
+  for (let i = 0; i < 260; i++) {
+    const a = tex() * Math.PI * 2, rr = Math.sqrt(tex()) * 0.88;
+    const px = island.x + Math.cos(a + island.angle) * island.radius * rr;
+    const py = island.y + Math.sin(a + island.angle) * island.radius * island.squash * rr;
+    const x = px - cam.x + VIEW_WIDTH / 2, y = py - cam.y + VIEW_HEIGHT / 2;
+    if (x < -10 || y < -10 || x > VIEW_WIDTH + 10 || y > VIEW_HEIGHT + 10) continue;
+    const tone = tex();
+    ctx.globalAlpha = 0.16 + tone * 0.14;
+    ellipse(ctx, x, y, 7 + tone * 13, 3.5 + tone * 5, tone > 0.86 ? '#fff3b0' : (tone > 0.5 ? island.dark : '#ffffff'));
+    ctx.globalAlpha = 1;
+  }
+  // Path from the dock to the landmark, with a worn centre line.
   const dock = dockOf(island), mark = landmarkOf(island);
   ctx.strokeStyle = 'rgba(240,220,170,0.9)';
-  ctx.lineWidth = 17;
+  ctx.lineWidth = 19;
   ctx.beginPath();
   ctx.moveTo(dock.x - cam.x + VIEW_WIDTH / 2, dock.y - cam.y + VIEW_HEIGHT / 2);
   ctx.quadraticCurveTo(cx, cy, mark.x - cam.x + VIEW_WIDTH / 2, mark.y - cam.y + VIEW_HEIGHT / 2);
   ctx.stroke();
+  ctx.strokeStyle = 'rgba(190,155,100,0.55)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 14]);
+  ctx.beginPath();
+  ctx.moveTo(dock.x - cam.x + VIEW_WIDTH / 2, dock.y - cam.y + VIEW_HEIGHT / 2);
+  ctx.quadraticCurveTo(cx, cy, mark.x - cam.x + VIEW_WIDTH / 2, mark.y - cam.y + VIEW_HEIGHT / 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
   // Dock boards reaching into the shallows.
   const dx = dock.boatX - dock.x, dy = dock.boatY - dock.y;
   const len = Math.hypot(dx, dy) || 1;
@@ -150,11 +214,12 @@ function drawIsland(ctx, state, island, cam) {
     const y = dock.y + dy * t - cam.y + VIEW_HEIGHT / 2;
     line(ctx, x - (dy / len) * 26, y + (dx / len) * 26, x + (dy / len) * 26, y - (dx / len) * 26, '#8a6844', 9);
   }
-  text(ctx, island.name, cx, cy - island.radius * island.squash * 0.72, 25, 'rgba(23,50,74,0.75)', 'center');
+  label(ctx, island.name, cx, cy - island.radius * island.squash * 0.72, 24);
 }
 
 function drawTree(ctx, tree, x, y) {
-  ellipse(ctx, x + 5, y + tree.size * 0.55, tree.size * 0.85, tree.size * 0.32, 'rgba(20,60,40,0.25)');
+  ellipse(ctx, x + 9, y + tree.size * 0.62, tree.size * 0.95, tree.size * 0.34, 'rgba(16,52,34,0.32)');
+  ellipse(ctx, x + 4, y + tree.size * 0.56, tree.size * 0.7, tree.size * 0.26, 'rgba(16,52,34,0.22)');
   if (tree.palm) {
     line(ctx, x, y + tree.size * 0.6, x + 6, y - tree.size * 0.5, '#8a6844', 6);
     for (let i = 0; i < 6; i++) {
@@ -164,9 +229,12 @@ function drawTree(ctx, tree, x, y) {
     }
   } else {
     line(ctx, x, y + tree.size * 0.6, x, y, '#7a5a3a', 7);
-    circle(ctx, x, y - tree.size * 0.35, tree.size * 0.72, tree.tone > 0.5 ? '#3e8f4f' : '#57a85c');
-    circle(ctx, x - tree.size * 0.4, y - tree.size * 0.1, tree.size * 0.48, '#6cb96a');
-    circle(ctx, x + tree.size * 0.42, y - tree.size * 0.12, tree.size * 0.45, '#4c9a55');
+    circle(ctx, x, y - tree.size * 0.35, tree.size * 0.72, tree.tone > 0.5 ? '#357a43' : '#4c9a55');
+    circle(ctx, x - tree.size * 0.4, y - tree.size * 0.1, tree.size * 0.48, '#57a85c');
+    circle(ctx, x + tree.size * 0.42, y - tree.size * 0.12, tree.size * 0.45, '#3e8f4f');
+    // Sunlit crown flecks.
+    circle(ctx, x - tree.size * 0.28, y - tree.size * 0.55, tree.size * 0.3, 'rgba(190,240,170,0.55)');
+    circle(ctx, x + tree.size * 0.18, y - tree.size * 0.42, tree.size * 0.2, 'rgba(190,240,170,0.4)');
   }
 }
 
@@ -174,10 +242,19 @@ function drawHouse(ctx, house, x, y, lit) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(house.rot);
-  ellipse(ctx, 6, house.h * 0.62, house.w * 0.62, house.h * 0.3, 'rgba(20,50,40,0.25)');
+  ellipse(ctx, 9, house.h * 0.68, house.w * 0.68, house.h * 0.32, 'rgba(16,44,36,0.3)');
   ctx.fillStyle = '#fdf3d8';
   ctx.fillRect(-house.w / 2, -house.h / 2, house.w, house.h);
+  // Shaded east wall + sunlit west wall for volume.
+  ctx.fillStyle = 'rgba(190,160,110,0.45)';
+  ctx.fillRect(house.w / 6, -house.h / 2, house.w / 3, house.h);
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.fillRect(-house.w / 2, -house.h / 2, house.w / 5, house.h);
   polygon(ctx, [[-house.w / 2 - 8, -house.h / 2], [0, -house.h / 2 - house.h * 0.62], [house.w / 2 + 8, -house.h / 2]], house.roof);
+  // Roof shading: darker right slope, bright ridge.
+  polygon(ctx, [[0, -house.h / 2 - house.h * 0.62], [house.w / 2 + 8, -house.h / 2], [0, -house.h / 2]], 'rgba(60,30,20,0.22)');
+  line(ctx, -house.w / 2 - 6, -house.h / 2 - 2, 0, -house.h / 2 - house.h * 0.62, 'rgba(255,255,255,0.5)', 3);
+  line(ctx, 0, -house.h / 2 - house.h * 0.62, house.w / 2 + 6, -house.h / 2 - 2, 'rgba(255,255,255,0.28)', 3);
   ctx.fillStyle = '#7a5a3a';
   ctx.fillRect(-7, house.h / 2 - 24, 14, 24);
   ctx.fillStyle = lit ? '#ffd166' : '#9fd4e8';
@@ -287,7 +364,7 @@ function drawLandmark(ctx, state, island, cam) {
     polygon(ctx, [[x - 120, y - 128], [x, y - 205], [x + 120, y - 128]], '#d8cdb4');
     circle(ctx, x, y - 152, 20, '#f2a03d');
   }
-  text(ctx, island.landmarkName, x, y + 168, 21, 'rgba(23,50,74,0.85)', 'center');
+  label(ctx, island.landmarkName, x, y + 172, 20);
 }
 
 // ---------------------------------------------------------------- characters
@@ -325,9 +402,11 @@ function drawBoat(ctx, state, x, y) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(b.heading);
+  ctx.scale(1.28, 1.28); // the courier's boat is the focal point: read it first
   const bob = Math.sin(state.time * 2.2) * 2.5;
   ctx.translate(0, bob);
-  ellipse(ctx, -6, 8, 74, 24, 'rgba(10,50,80,0.35)');
+  ellipse(ctx, -4, 12, 80, 27, 'rgba(8,44,72,0.42)');
+  ellipse(ctx, -2, 9, 68, 21, 'rgba(8,44,72,0.3)');
   // Wake
   const speed = Math.hypot(b.vx, b.vy);
   if (speed > 30) {
@@ -339,10 +418,17 @@ function drawBoat(ctx, state, x, y) {
   polygon(ctx, [[-54, -15], [34, -18], [60, 0], [34, 18], [-54, 15]], '#c97e4a');
   ctx.fillStyle = '#8a4f2c';
   ctx.fillRect(-58, -4, 96, 8);
-  // Top-down sail: a cream triangle bellied out to leeward of the mast.
+  // Top-down sail: a cream triangle bellied out to leeward of the mast,
+  // shaded in panels so it reads as cloth, not paper.
   const belly = 30 + b.sail * 34;
   polygon(ctx, [[16, 0], [-44, -6], [-6, -belly]], '#fff6e0');
   polygon(ctx, [[16, 0], [-6, -belly], [22, -belly * 0.55]], 'rgba(255,240,205,0.92)');
+  polygon(ctx, [[16, 0], [-44, -6], [-20, -belly * 0.62]], 'rgba(230,205,160,0.55)');
+  line(ctx, 16, 0, -20, -belly * 0.62, 'rgba(180,150,105,0.7)', 2.5);
+  line(ctx, -44, -6, -6, -belly, 'rgba(180,150,105,0.8)', 3);
+  // Hull rim light along the bow.
+  line(ctx, 38, -25, 74, 0, 'rgba(255,230,190,0.75)', 4);
+  line(ctx, 74, 0, 38, 25, 'rgba(255,230,190,0.4)', 4);
   line(ctx, 16, 0, -44, -6, '#6b4f30', 5);
   circle(ctx, 16, 0, 7, '#6b4f30');
   polygon(ctx, [[16, 0], [44, -9], [18, -16]], '#e4572e');
@@ -350,7 +436,7 @@ function drawBoat(ctx, state, x, y) {
   circle(ctx, -40, 9, 4.5, '#c97e4a');
   ctx.restore();
   if (state.mode === 'boat') {
-    drawPerson(ctx, x - Math.cos(b.heading) * 34, y - Math.sin(b.heading) * 34 - 4, '#e4572e', 1, 0, false, true, 0.72);
+    drawPerson(ctx, x - Math.cos(b.heading) * 40, y - Math.sin(b.heading) * 40 - 5, '#e4572e', 1, 0, false, true, 0.88);
   }
 }
 
@@ -380,7 +466,8 @@ function drawRoute(ctx, state, cam) {
 function drawWeatherAndNight(ctx, state) {
   const day = daylight(state);
   if (day < 0.85) {
-    ctx.fillStyle = 'rgba(10,24,58,' + ((0.85 - day) * 0.62) + ')';
+    // Lighter than before: night should feel blue and readable, not muddy.
+    ctx.fillStyle = 'rgba(12,30,66,' + ((0.85 - day) * 0.46) + ')';
     ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
     if (day < 0.35) {
       const rand = seededRandom(4242);
@@ -404,9 +491,33 @@ function drawWeatherAndNight(ctx, state) {
       const y = (rand() * VIEW_HEIGHT + state.time * 640) % VIEW_HEIGHT;
       line(ctx, x, y, x - slant, y + 24, 'rgba(210,235,255,0.55)', 2);
     }
-    ctx.fillStyle = 'rgba(40,60,90,0.16)';
+    ctx.fillStyle = 'rgba(40,60,90,0.10)';
     ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
   }
+  // Warm lantern glow around the courier after dark: the eye lands here.
+  if (day < 0.6) {
+    const cam2 = state.camera;
+    const focus = state.mode === 'boat' ? state.boat : state.player;
+    const fx = focus.x - cam2.x + VIEW_WIDTH / 2, fy = focus.y - cam2.y + VIEW_HEIGHT / 2;
+    for (const [r, a] of [[190, 0.05], [140, 0.07], [95, 0.09], [58, 0.11]]) {
+      ctx.globalAlpha = a;
+      ellipse(ctx, fx, fy, r, r * 0.72, '#ffd98a');
+    }
+    ctx.globalAlpha = 1;
+    circle(ctx, fx + 26, fy - 34, 6, '#ffe9a3');
+    circle(ctx, fx + 26, fy - 34, 3, '#fff6e0');
+  }
+  // Gentle vignette top/bottom (gradient rects; no hard side bands).
+  const vigTop = ctx.createLinearGradient(0, 0, 0, 90);
+  vigTop.addColorStop(0, 'rgba(8,28,48,0.20)');
+  vigTop.addColorStop(1, 'rgba(8,28,48,0)');
+  ctx.fillStyle = vigTop;
+  ctx.fillRect(0, 0, VIEW_WIDTH, 90);
+  const vigBot = ctx.createLinearGradient(0, VIEW_HEIGHT - 90, 0, VIEW_HEIGHT);
+  vigBot.addColorStop(0, 'rgba(8,28,48,0)');
+  vigBot.addColorStop(1, 'rgba(8,28,48,0.22)');
+  ctx.fillStyle = vigBot;
+  ctx.fillRect(0, VIEW_HEIGHT - 90, VIEW_WIDTH, 90);
   // Cloud shadows drifting over the world.
   const cam = state.camera;
   for (const cloud of state.world.clouds) {
@@ -420,25 +531,29 @@ function drawWeatherAndNight(ctx, state) {
 }
 
 function drawHud(ctx, state) {
-  // Title + purse, top-left.
-  roundedPanel(ctx, 18, 16, 330, 92, 16, 'rgba(255,246,224,0.94)');
-  text(ctx, 'SALTWIND POST', 38, 52, 30, INK);
-  text(ctx, state.coins + ' coins   ' + state.stamps + '/8 stamps   ' + state.shells + ' shells', 38, 86, 19, '#7a5a2e', 'left', 'normal');
-  // Quest card, top-right.
-  roundedPanel(ctx, VIEW_WIDTH - 408, 16, 390, 118, 16, 'rgba(23,50,74,0.92)');
+  // Title + purse, top-left. Sized so the purse line never spills.
+  panel(ctx, 18, 16, 356, 88, 16, 'rgba(255,246,224,0.95)');
+  ctx.fillStyle = '#e4572e';
+  roundedPanel(ctx, 26, 28, 7, 64, 3, '#e4572e');
+  text(ctx, 'SALTWIND POST', 42, 52, 29, INK);
+  text(ctx, state.coins + ' coins · ' + state.stamps + '/8 stamps · ' + state.shells + ' shells', 42, 84, 17, '#7a5a2e', 'left', 'normal');
+  // Quest card, top-right: the one dark panel, so the task reads first.
+  panel(ctx, VIEW_WIDTH - 408, 16, 390, 118, 16, 'rgba(23,50,74,0.93)');
+  ctx.fillStyle = '#ffd166';
+  roundedPanel(ctx, VIEW_WIDTH - 400, 28, 7, 94, 3, '#ffd166');
   const quest = DELIVERY_ROUND[state.questIndex];
   text(ctx, quest ? 'DELIVERY ' + (state.questIndex + 1) + ' OF 8' : 'ROUND COMPLETE', VIEW_WIDTH - 384, 48, 19, '#ffd166');
   const lines = wrapText(objectiveText(state), 33).slice(0, 3);
   lines.forEach((l, i) => text(ctx, l, VIEW_WIDTH - 384, 76 + i * 24, 19, PAPER, 'left', 'normal'));
-  // Clock + weather, top-centre.
-  roundedPanel(ctx, VIEW_WIDTH / 2 - 118, 16, 236, 46, 14, 'rgba(255,246,224,0.9)');
+  // Clock + weather, top-centre: quieter and narrower than the quest card.
+  panel(ctx, VIEW_WIDTH / 2 - 142, 16, 284, 44, 14, 'rgba(255,246,224,0.92)');
   const weatherLabel = { clear: 'Clear skies', breeze: 'Trade breeze', rain: 'Rain', storm: 'Storm!' }[state.weather];
-  text(ctx, clockLabel(state) + '  ·  ' + weatherLabel, VIEW_WIDTH / 2, 47, 20, INK, 'center');
-  // Controls hint, bottom-left.
-  roundedPanel(ctx, 18, VIEW_HEIGHT - 58, 560, 42, 12, 'rgba(23,50,74,0.78)');
+  text(ctx, clockLabel(state) + '  ·  ' + weatherLabel, VIEW_WIDTH / 2, 46, 19, INK, 'center');
+  // Controls hint, bottom-left: small, it is reference not content.
+  panel(ctx, 18, VIEW_HEIGHT - 54, 520, 38, 12, 'rgba(23,50,74,0.72)');
   text(ctx, state.mode === 'boat'
     ? 'W sail · A/D steer · Shift trim · E dock · M chart · H help'
-    : 'WASD walk · Shift run · E interact · M chart · H help', 36, VIEW_HEIGHT - 30, 18, PAPER, 'left', 'normal');
+    : 'WASD walk · Shift run · E interact · M chart · H help', 34, VIEW_HEIGHT - 29, 16, PAPER, 'left', 'normal');
   // Interact prompt.
   const prompt = interactPrompt(state);
   if (prompt) {
@@ -456,16 +571,38 @@ function drawHud(ctx, state) {
   }
 }
 
+/** One island on a map, drawn with its real shoreline silhouette. */
+function chartIsland(ctx, island, sx, sy) {
+  for (const [k, colour] of [[1.1, island.sand], [0.94, island.grass], [0.6, island.dark]]) {
+    ctx.beginPath();
+    for (let i = 0; i <= 40; i++) {
+      const p = shorelinePoint(island, (i / 40) * Math.PI * 2, k);
+      if (i === 0) ctx.moveTo(sx(p.x), sy(p.y)); else ctx.lineTo(sx(p.x), sy(p.y));
+    }
+    ctx.closePath();
+    ctx.globalAlpha = k === 0.6 ? 0.45 : 1;
+    ctx.fillStyle = colour;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
 function drawMinimap(ctx, state) {
   const w = 300, h = 218, x0 = VIEW_WIDTH - w - 18, y0 = VIEW_HEIGHT - h - 18;
-  roundedPanel(ctx, x0 - 8, y0 - 8, w + 16, h + 16, 16, 'rgba(23,50,74,0.92)');
-  ctx.fillStyle = '#2e7fae';
+  panel(ctx, x0 - 8, y0 - 8, w + 16, h + 16, 16, 'rgba(23,50,74,0.93)');
+  const seaGrad = ctx.createLinearGradient(0, y0, 0, y0 + h);
+  seaGrad.addColorStop(0, '#3593bd');
+  seaGrad.addColorStop(1, '#226d99');
+  ctx.fillStyle = seaGrad;
   ctx.fillRect(x0, y0, w, h);
   const sx = (wx) => x0 + (wx / WORLD_WIDTH) * w;
   const sy = (wy) => y0 + (wy / WORLD_HEIGHT) * h;
+  for (const island of ISLANDS) chartIsland(ctx, island, sx, sy);
   for (const island of ISLANDS) {
-    ellipse(ctx, sx(island.x), sy(island.y), island.radius / WORLD_WIDTH * w, island.radius * island.squash / WORLD_HEIGHT * h, island.grass);
-    text(ctx, island.name, sx(island.x), sy(island.y) + 4, 12, INK, 'center');
+    // Clamp labels inside the map so edge islands stay readable.
+    const lx = Math.max(x0 + 34, Math.min(x0 + w - 34, sx(island.x)));
+    text(ctx, island.name, lx + 1, sy(island.y) + 5, 11, 'rgba(255,246,224,0.85)', 'center');
+    text(ctx, island.name, lx, sy(island.y) + 4, 11, INK, 'center');
   }
   const target = routeTarget(state);
   const from = state.mode === 'boat' ? state.boat : state.player;
@@ -491,20 +628,36 @@ export function drawChart(ctx, state) {
   ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
   text(ctx, 'THE SALTWIND ARCHIPELAGO', VIEW_WIDTH / 2, 58, 36, PAPER, 'center');
   const x0 = 90, y0 = 92, w = VIEW_WIDTH - 180, h = VIEW_HEIGHT - 190;
-  ctx.fillStyle = '#2e7fae';
+  // Parchment frame + gradient sea with depth patches and wave flecks.
+  roundedPanel(ctx, x0 - 14, y0 - 14, w + 28, h + 28, 18, '#e8d9ae');
+  const seaGrad = ctx.createLinearGradient(0, y0, 0, y0 + h);
+  seaGrad.addColorStop(0, '#3b9cc4');
+  seaGrad.addColorStop(1, '#216b96');
+  ctx.fillStyle = seaGrad;
   ctx.fillRect(x0, y0, w, h);
   const sx = (wx) => x0 + (wx / WORLD_WIDTH) * w;
   const sy = (wy) => y0 + (wy / WORLD_HEIGHT) * h;
+  const flecks = seededRandom(2026);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 130; i++) {
+    const fx = x0 + flecks() * w, fy = y0 + flecks() * h;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.quadraticCurveTo(fx + 9, fy - 4, fx + 18, fy);
+    ctx.stroke();
+  }
   for (const buoy of state.world.buoys) circle(ctx, sx(buoy.x), sy(buoy.y), 3, 'rgba(255,255,255,0.7)');
+  for (const island of ISLANDS) chartIsland(ctx, island, sx, sy);
   for (const island of ISLANDS) {
-    ellipse(ctx, sx(island.x), sy(island.y), island.radius / WORLD_WIDTH * w * 1.05,
-      island.radius * island.squash / WORLD_HEIGHT * h * 1.05, island.sand);
-    ellipse(ctx, sx(island.x), sy(island.y), island.radius / WORLD_WIDTH * w * 0.92,
-      island.radius * island.squash / WORLD_HEIGHT * h * 0.92, island.grass);
     const mark = landmarkOf(island);
-    circle(ctx, sx(mark.x), sy(mark.y), 7, island.hue);
-    text(ctx, island.name, sx(island.x), sy(island.y) - island.radius * island.squash / WORLD_HEIGHT * h - 8, 20, PAPER, 'center');
-    text(ctx, island.landmarkName, sx(mark.x), sy(mark.y) + 26, 15, 'rgba(255,246,224,0.9)', 'center', 'normal');
+    // Landmark medallion: hue disc, paper ring, initial letter.
+    circle(ctx, sx(mark.x), sy(mark.y), 13, PAPER);
+    circle(ctx, sx(mark.x), sy(mark.y), 10, island.hue);
+    text(ctx, island.landmarkName[0], sx(mark.x), sy(mark.y) + 5, 13, '#ffffff', 'center');
+    label(ctx, island.name, sx(island.x), sy(island.y) - island.radius * island.squash / WORLD_HEIGHT * h - 10, 19);
+    text(ctx, island.landmarkName, sx(mark.x) + 1, sy(mark.y) + 33, 15, 'rgba(16,42,66,0.8)', 'center', 'normal');
+    text(ctx, island.landmarkName, sx(mark.x), sy(mark.y) + 32, 15, PAPER, 'center', 'normal');
   }
   const target = routeTarget(state);
   const from = state.mode === 'boat' ? state.boat : state.player;
@@ -518,13 +671,13 @@ export function drawChart(ctx, state) {
     ctx.stroke();
     ctx.setLineDash([]);
     circle(ctx, sx(target.x), sy(target.y), 11, '#e4572e');
-    text(ctx, 'NEXT: ' + target.label, sx(target.x), sy(target.y) - 22, 18, '#ffd166', 'center');
+    label(ctx, 'NEXT: ' + target.label, sx(target.x), sy(target.y) - 30, 17);
   }
   circle(ctx, sx(from.x), sy(from.y), 9, '#ffffff');
   circle(ctx, sx(from.x), sy(from.y), 5, '#e4572e');
   text(ctx, 'YOU', sx(from.x), sy(from.y) - 18, 16, PAPER, 'center');
   // Compass rose.
-  const cx = VIEW_WIDTH - 120, cy = 150;
+  const cx = VIEW_WIDTH - 165, cy = 168;
   for (let i = 0; i < 8; i++) {
     const a = (i * Math.PI) / 4;
     line(ctx, cx, cy, cx + Math.cos(a) * (i % 2 ? 30 : 48), cy + Math.sin(a) * (i % 2 ? 30 : 48), '#ffd166', 3);
@@ -622,21 +775,34 @@ export function drawGame(ctx, state, screen = 'play') {
     const s = toScreen(d.item);
     if (s.x < -340 || s.y < -380 || s.x > VIEW_WIDTH + 340 || s.y > VIEW_HEIGHT + 380) continue;
     if (d.kind === 'rock') {
+      ellipse(ctx, s.x + 4, s.y + 10, d.item.size * 1.05, d.item.size * 0.3, 'rgba(16,44,60,0.3)');
       polygon(ctx, [[s.x - d.item.size, s.y + 8], [s.x - d.item.size * 0.4, s.y - d.item.size * 0.8],
-        [s.x + d.item.size * 0.5, s.y - d.item.size * 0.6], [s.x + d.item.size, s.y + 8]], '#9aa5a8');
+        [s.x + d.item.size * 0.5, s.y - d.item.size * 0.6], [s.x + d.item.size, s.y + 8]], '#8d9a9e');
+      polygon(ctx, [[s.x - d.item.size * 0.4, s.y - d.item.size * 0.8], [s.x + d.item.size * 0.5, s.y - d.item.size * 0.6],
+        [s.x + d.item.size * 0.15, s.y + 8], [s.x - d.item.size * 0.25, s.y + 8]], '#aeb9bc');
+      line(ctx, s.x - d.item.size * 0.4, s.y - d.item.size * 0.8, s.x + d.item.size * 0.5, s.y - d.item.size * 0.6, 'rgba(255,255,255,0.55)', 3);
     } else if (d.kind === 'tree') drawTree(ctx, d.item, s.x, s.y);
     else if (d.kind === 'house') drawHouse(ctx, d.item, s.x, s.y, lit);
     else if (d.kind === 'stall') {
+      ellipse(ctx, s.x + 5, s.y + 32, 42, 11, 'rgba(16,44,36,0.28)');
       ctx.fillStyle = '#a87c50';
       ctx.fillRect(s.x - 34, s.y - 6, 68, 34);
+      ctx.fillStyle = 'rgba(90,60,35,0.5)';
+      ctx.fillRect(s.x + 8, s.y - 6, 26, 34);
       polygon(ctx, [[s.x - 44, s.y - 8], [s.x, s.y - 44], [s.x + 44, s.y - 8]], d.item.colour);
+      polygon(ctx, [[s.x, s.y - 44], [s.x + 44, s.y - 8], [s.x, s.y - 8]], 'rgba(60,30,20,0.2)');
+      // Striped awning edge.
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(255,246,224,0.85)' : d.item.colour;
+        ctx.fillRect(s.x - 42 + i * 14, s.y - 10, 14, 7);
+      }
       circle(ctx, s.x - 16, s.y + 8, 8, '#f2a03d');
       circle(ctx, s.x + 4, s.y + 10, 8, '#c65d8f');
       circle(ctx, s.x + 20, s.y + 7, 8, '#7cc46a');
     } else if (d.kind === 'landmark') drawLandmark(ctx, state, d.item, cam);
     else if (d.kind === 'npc') {
       drawPerson(ctx, s.x, s.y, d.item.colour, Math.cos(state.time * 0.14 + d.item.phase) > 0 ? 1 : -1, state.time * 7 + d.item.phase, true, false);
-      text(ctx, d.item.name, s.x, s.y - 58, 15, 'rgba(23,50,74,0.8)', 'center');
+      label(ctx, d.item.name, s.x, s.y - 56, 14);
     }
   }
   // Parcel marker at the pickup / handover point.
@@ -657,7 +823,7 @@ export function drawGame(ctx, state, screen = 'play') {
   drawBoat(ctx, state, boatScreen.x, boatScreen.y);
   if (state.mode === 'foot') {
     const s = toScreen(state.player);
-    drawPerson(ctx, s.x, s.y, '#e4572e', state.player.facing, state.player.walkPhase, state.player.moving, true);
+    drawPerson(ctx, s.x, s.y, '#e4572e', state.player.facing, state.player.walkPhase, state.player.moving, true, 1.18);
     if (state.questStage === 'deliver') {
       ctx.fillStyle = '#c98a4b';
       ctx.fillRect(s.x + state.player.facing * 14 - 11, s.y - 22, 22, 18);
